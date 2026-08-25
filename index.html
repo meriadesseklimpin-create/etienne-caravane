@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Administration — ETIENNE CARAVANE</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+</head>
+<body>
+<header><h1>ETIENNE CARAVANE</h1><span>Administration</span></header>
+<main>
+  <section id="loginPanel" class="panel">
+    <h2>Connexion administrateur</h2>
+    <form id="loginForm">
+      <input id="email" type="email" placeholder="Email administrateur" required>
+      <input id="password" type="password" placeholder="Mot de passe" required>
+      <button>Se connecter</button>
+    </form>
+    <p id="loginStatus"></p>
+  </section>
+
+  <section id="appPanel" class="panel" hidden>
+    <div class="toolbar">
+      <h2>Gestion des articles</h2>
+      <button id="logout" class="secondary">Se déconnecter</button>
+    </div>
+
+    <form id="productForm" class="form">
+      <input type="hidden" id="editId">
+      <input id="name" placeholder="Nom de l'article" required>
+      <input id="image" type="file" accept="image/*">
+      <button id="saveBtn">Ajouter l'article</button>
+      <button id="cancelEdit" type="button" class="secondary" hidden>Annuler</button>
+    </form>
+
+    <p id="appStatus"></p>
+    <div id="list" class="list"></div>
+  </section>
+</main>
+<script>
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const loginPanel=document.getElementById("loginPanel"), appPanel=document.getElementById("appPanel");
+const loginStatus=document.getElementById("loginStatus"), appStatus=document.getElementById("appStatus");
+
+document.getElementById("loginForm").addEventListener("submit", async e=>{
+  e.preventDefault();
+  const {error}=await sb.auth.signInWithPassword({
+    email:document.getElementById("email").value,
+    password:document.getElementById("password").value
+  });
+  if(error) loginStatus.textContent=error.message;
+  else showApp();
+});
+
+document.getElementById("logout").onclick=async()=>{await sb.auth.signOut(); showLogin();};
+document.getElementById("cancelEdit").onclick=resetForm;
+
+async function showApp(){
+  loginPanel.hidden=true; appPanel.hidden=false; await load();
+}
+function showLogin(){loginPanel.hidden=false; appPanel.hidden=true;}
+async function load(){
+  const {data,error}=await sb.from("products").select("*").order("created_at",{ascending:false});
+  if(error){appStatus.textContent=error.message;return;}
+  document.getElementById("list").innerHTML=data.map(p=>`
+    <div class="item">
+      <img src="${esc(getImageUrl(p.image_url))}" alt="${esc(p.name)}" onerror="this.onerror=null;this.style.display='none';">
+      <div><strong>${esc(p.name)}</strong><small>${new Date(p.created_at).toLocaleString("fr-FR")}</small></div>
+      <button onclick='editProduct(${JSON.stringify(p)})'>Modifier</button>
+      <button class="danger" onclick="deleteProduct('${p.id}','${esc(p.image_url)}')">Supprimer</button>
+    </div>`).join("");
+}
+function editProduct(p){
+  document.getElementById("editId").value=p.id;
+  document.getElementById("name").value=p.name;
+  document.getElementById("image").required=false;
+  document.getElementById("saveBtn").textContent="Enregistrer les modifications";
+  document.getElementById("cancelEdit").hidden=false;
+  window.scrollTo({top:0,behavior:"smooth"});
+}
+function resetForm(){
+  document.getElementById("productForm").reset();
+  document.getElementById("editId").value="";
+  document.getElementById("image").required=false;
+  document.getElementById("saveBtn").textContent="Ajouter l'article";
+  document.getElementById("cancelEdit").hidden=true;
+}
+document.getElementById("productForm").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const id=document.getElementById("editId").value, name=document.getElementById("name").value.trim();
+  const file=document.getElementById("image").files[0];
+  appStatus.textContent="Enregistrement…";
+  let imageUrl=null;
+  if(file){
+    const ext=file.name.split(".").pop().toLowerCase();
+    const path=`${crypto.randomUUID()}.${ext}`;
+    const up=await sb.storage.from("products").upload(path,file,{upsert:false});
+    if(up.error){appStatus.textContent=up.error.message;return;}
+    imageUrl=sb.storage.from("products").getPublicUrl(path).data.publicUrl;
+  }
+  let result;
+  if(id){
+    const update={name}; if(imageUrl) update.image_url=imageUrl;
+    result=await sb.from("products").update(update).eq("id",id);
+  }else{
+    if(!imageUrl){appStatus.textContent="Choisis une photo.";return;}
+    result=await sb.from("products").insert({name,image_url:imageUrl});
+  }
+  if(result.error) appStatus.textContent=result.error.message;
+  else {appStatus.textContent="Article enregistré.";resetForm();load();}
+});
+async function deleteProduct(id,imageUrl){
+  if(!confirm("Supprimer cet article ?")) return;
+  const r=await sb.from("products").delete().eq("id",id);
+  if(r.error){appStatus.textContent=r.error.message;return;}
+  load();
+}
+function getImageUrl(value){
+  if(!value) return "";
+  const v=String(value).trim();
+  if(/^https?:\/\//i.test(v)) return v;
+  return sb.storage.from("products").getPublicUrl(v).data.publicUrl;
+}
+function esc(v){return String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[c]));}
+sb.auth.getSession().then(({data})=>data.session?showApp():showLogin());
+</script>
+</body>
+</html>
